@@ -1292,13 +1292,13 @@
   --bg-color: #5b6470;
   --bg-image: repeating-linear-gradient(0deg, rgba(0, 0, 0, .06) 0 2px, transparent 2px 6px);
   --bg-size: auto;
-  /* 紙面：3行ぶんずつ薄緑と白が交互になる連続用紙 */
-  --paper: #fbfbf4 repeating-linear-gradient(#fbfbf4 0 48px, #dcebd8 48px 96px);
+  /* 紙面は白。連続用紙の緑の帯は、紙全体に敷くと文字の行とずれるので、表の行と生テキストの行に合わせて付ける（下の tbody / pre.raw） */
+  --paper: #fbfbf4;
   --text: #2a2f45;
   --muted: #555a70;
   --line: #9db59a;
-  --row-a: transparent;
-  --row-b: transparent;
+  --row-a: #fbfbf4;
+  --row-b: #dcebd8;
   --card-bg: transparent;
   --page-border: 0 solid transparent;
   --page-shadow: 0 6px 18px rgba(0, 0, 0, .45);
@@ -1379,7 +1379,11 @@
 :root[data-theme="su2"] .page { position: relative; padding: 0 30px; background-clip: padding-box;
   background: radial-gradient(circle at 15px 12px, #5b6470 0 5px, transparent 5.5px) 0 0 / 30px 24px repeat-y,
               radial-gradient(circle at 15px 12px, #5b6470 0 5px, transparent 5.5px) 100% 0 / 30px 24px repeat-y,
-              repeating-linear-gradient(#fbfbf4 0 48px, #dcebd8 48px 96px); }
+              linear-gradient(#fbfbf4, #fbfbf4); }
+/* 連続用紙の帯：表は3行ごとに緑と白を交互に（1〜3行目が緑）。生テキストは文字の3行ぶんごと */
+:root[data-theme="su2"] tbody tr > * { background: #fbfbf4; }
+:root[data-theme="su2"] tbody tr:is(:nth-child(6n+1), :nth-child(6n+2), :nth-child(6n+3)) > * { background: #dcebd8; }
+:root[data-theme="su2"] pre.raw { padding-top: 0; background: repeating-linear-gradient(#dcebd8 0 4.5em, #fbfbf4 4.5em 9em) local; }
 :root[data-theme="su2"] .page::before, :root[data-theme="su2"] .page::after { content: ""; position: absolute; top: 0; bottom: 0; width: 1px; border-left: 1px dashed #b5b5a8; }
 :root[data-theme="su2"] .page::before { left: 30px; }
 :root[data-theme="su2"] .page::after { right: 30px; }
