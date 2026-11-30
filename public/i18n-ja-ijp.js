@@ -332,6 +332,7 @@ I18N['ja-ijp'] = {
   "pw.digits": '數字（\u20660\u2069–\u20669\u2069）',
   "pw.symbols": '記號（\u2066!@#\u2069…）',
   "pw.copy": '複寫',
+  "form.required": "此ノ欄ニ記入アリタシ。",
   "pw.copied": "複寫セリ",
   "pw.regen": '作リ直ス',
   "pw.none": "文字ノ種類ヲ一ツ以上選バレタシ。",

@@ -2460,6 +2460,47 @@ function toast(message) {
 for (const btn of document.querySelectorAll('[data-joke]')) btn.addEventListener('click', () => toast(btn.dataset.joke || '开玩笑的，这里什么都没有 :)'));
 $('#cn-bar-close').addEventListener('click', () => ($('#cn-bar').hidden = true));
 
+// ---------- 入力欄が空のまま送られたときの知らせ ----------
+// ブラウザ標準の吹き出し（required）は、ページの言語ではなくブラウザ自身の表示言語で出る。
+// サイトの言語に合わせるため標準の検査を止め（novalidate）、空の必須欄があれば送信を止めて、欄の下に自前の吹き出しを出す
+for (const form of document.forms) form.noValidate = true;
+let bubble = null;
+function hideBubble() {
+  bubble?.remove();
+  bubble = null;
+}
+function showBubble(field, message) {
+  hideBubble();
+  const mine = document.createElement('div');
+  mine.className = 'vbubble';
+  mine.setAttribute('role', 'alert');
+  mine.textContent = message;
+  if (periodRtl) mine.classList.add('rtl'); // 大日本帝国風の横書きは右から左
+  document.body.append(mine);
+  bubble = mine;
+  const r = field.getBoundingClientRect();
+  mine.style.left = `${Math.max(8, Math.min(r.left, innerWidth - mine.offsetWidth - 8) + scrollX)}px`;
+  mine.style.top = `${r.bottom + scrollY + 9}px`;
+  field.focus({ preventScroll: true });
+  const hide = () => bubble === mine && hideBubble();
+  field.addEventListener('input', hide, { once: true });
+  field.addEventListener('blur', hide, { once: true });
+  setTimeout(hide, 5000);
+}
+document.addEventListener(
+  'submit',
+  (e) => {
+    const empty = [...e.target.elements].find((el) => el.required && !el.disabled && !el.value.trim());
+    if (!empty) return hideBubble();
+    e.preventDefault();
+    e.stopImmediatePropagation(); // 各フォームの送信処理まで届かせない
+    showBubble(empty, t('form.required'));
+  },
+  true,
+);
+addEventListener('resize', hideBubble);
+document.addEventListener('scroll', hideBubble, true); // 縦書きの本文の横送りなども含む
+
 // ---------- ランダム文字列の生成（中国風テーマの「APP」から開く） ----------
 
 const PW_SETS = {
