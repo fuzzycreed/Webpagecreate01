@@ -45,8 +45,34 @@ function t(key, ...args) {
 }
 // 画面に直接書いている英字の項目名（Canvas、TTL など）。辞書に term.○○ があれば置き換える
 const term = (label) => I18N[dict]?.[`term.${label}`] ?? label;
-// サーバーが返すエラーコード（bad_name など）を文言にする。知らないものはそのまま出す
-const errText = (code) => (I18N.en[`err.${code}`] ? t(`err.${code}`) : isoAscii(code));
+// エラーを表示言語の文言にする。渡すのは、サーバーが返すエラーコード（bad_name など）か、捕まえた例外。
+// ブラウザやサーバーの実行環境が出す英語などの文は画面に出さず、調査用に開発者ツールの記録へ残す
+function errText(e) {
+  const raw = typeof e === 'string' ? e : e?.message || '';
+  if (I18N.en[`err.${raw}`]) return t(`err.${raw}`);
+  if (raw === 'certs.failed') return t(raw);
+  // 「timeout (rdap.example)」のように、末尾の括弧に相手のホスト名が付くことがある
+  const [, text, host] = raw.match(/^(.*?)(?: \(([a-z0-9.-]+)\))?$/is);
+  const where = host ? t('paren', isoAscii(host)) : '';
+  const http = text.match(/^HTTP (\d{3})$/);
+  if (http) return t('err.http', http[1]) + where;
+  if (host && I18N.en[`err.${text}`]) return t(`err.${text}`) + where;
+  console.warn('NetCheck:', e);
+  if (e?.name === 'TimeoutError' || e?.name === 'AbortError') return t('err.timeout');
+  // 文字列と素の Error は、通信まわりの失敗をサーバーか下の send() などが知らせたもの。それ以外は想定外の例外
+  return t(typeof e === 'string' || e?.name === 'Error' ? 'err.network' : 'err.unknown') + where;
+}
+// 自分のサーバーへの問い合わせ。つながらない・JSONでない・エラーの返事を、errText で文言にできる例外にそろえる
+const send = (url, options) =>
+  fetch(url, options).catch(() => {
+    throw new Error('network');
+  });
+async function readJson(res) {
+  const data = await res.json().catch(() => null);
+  if (!res.ok) throw new Error(data?.error || `HTTP ${res.status}`);
+  if (!data) throw new Error('bad_response');
+  return data;
+}
 
 function applyStaticText() {
   document.documentElement.lang = lang;
@@ -202,9 +228,7 @@ let infoPromise;
 function getInfo() {
   infoPromise ??= (async () => {
     const started = performance.now();
-    const r = await fetch('/api/info');
-    if (!r.ok) throw new Error(`HTTP ${r.status}`);
-    const data = await r.json();
+    const data = await readJson(await send('/api/info'));
     data.measuredMs = Math.round(performance.now() - started); // ブラウザ側で測った、問い合わせ1回の所要時間
     return data;
   })();
@@ -212,16 +236,17 @@ function getInfo() {
   return infoPromise;
 }
 
-// 国コード（JP など）を、国旗の絵文字と表示言語での国名にする
+// 国コード（JP など）を「JP Japan」のように、コードと表示言語での国名にする。
+// 国旗の絵文字は Windows では出ず「JP」という文字になるので、どの環境でもコードにそろえて使わない
 const regionNames = new Intl.DisplayNames([lang], { type: 'region' });
-const flag = (cc) => (/^[a-z]{2}$/i.test(cc || '') ? String.fromCodePoint(...[...cc.toUpperCase()].map((c) => 0x1f1a5 + c.charCodeAt(0))) : '');
 function regionName(cc) {
   if (!cc) return null;
+  const code = cc.toUpperCase();
+  let name = code;
   try {
-    return `${regionNames.of(cc.toUpperCase())}${t('paren', cc.toUpperCase())}`;
-  } catch {
-    return cc;
-  }
+    name = regionNames.of(code);
+  } catch {}
+  return name === code ? code : `${isoAscii(code)} ${name}`; // 国名が分からなければコードだけ
 }
 
 function fmtDate(value) {
@@ -258,14 +283,15 @@ async function drawMap(box) {
   try {
     const L = await loadLeaflet();
     const pos = [Number(box.dataset.lat), Number(box.dataset.lon)];
-    const map = L.map(box, { scrollWheelZoom: false, attributionControl: false }).setView(pos, 6);
+    const map = L.map(box, { scrollWheelZoom: false, attributionControl: false, zoomControl: false }).setView(pos, 6);
     // 出典は「© OpenStreetMap contributors」だけを出す（表示言語に関係なく固定）
     L.control.attribution({ prefix: false }).addTo(map);
+    L.control.zoom({ zoomInTitle: t('map.zoomIn'), zoomOutTitle: t('map.zoomOut') }).addTo(map);
     L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
       maxZoom: 18,
       attribution: '© <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> contributors',
     }).addTo(map);
-    L.marker(pos, { keyboard: false }).addTo(map);
+    L.marker(pos, { keyboard: false, alt: t('mapTitle') }).addTo(map);
   } catch {
     box.remove();
   }
@@ -299,7 +325,7 @@ async function initIp() {
   try {
     info = await getInfo();
   } catch (e) {
-    body.replaceChildren(note('bad', t('ip.fail', e.message)));
+    body.replaceChildren(note('bad', t('ip.fail', errText(e))));
     return;
   }
   const { geo, network, connection } = info;
@@ -329,7 +355,7 @@ async function initIp() {
         ...section(
           t('ip.secGeo'),
           kvTable([
-            [t('ip.country'), geo.country ? `${flag(geo.country)} ${regionName(geo.country)}${geo.isEUCountry ? t('ip.eu') : ''}` : null],
+            [t('ip.country'), geo.country ? `${regionName(geo.country)}${geo.isEUCountry ? t('ip.eu') : ''}` : null],
             [t('ip.region'), [geo.region, geo.regionCode && `(${geo.regionCode})`].filter(Boolean).join(' ')],
             [t('ip.city'), geo.city],
             [t('ip.postal'), geo.postalCode],
@@ -807,7 +833,7 @@ async function runWebrtc() {
       ...section(t('rtc.secServer'), kvTable([[t('ip.address'), serverIp]])),
     );
   } catch (e) {
-    body.replaceChildren(note('bad', t('rtc.fail', e.message)));
+    body.replaceChildren(note('bad', t('rtc.fail', errText(e))));
   } finally {
     btn.disabled = false;
   }
@@ -819,13 +845,7 @@ const answerKey = (r) => (r.error ? null : r.status !== 'NOERROR' ? r.status : r
 
 function dnsSourceLabel(r) {
   if (r.id === 'custom') return `📍 ${t('dns.custom')}`;
-  if (r.cc) {
-    let name = r.cc;
-    try {
-      name = regionNames.of(r.cc);
-    } catch {}
-    return `${flag(r.cc)} ${name}${r.isp ? ` (${r.isp})` : ''}`;
-  }
+  if (r.cc) return `${regionName(r.cc)}${r.isp ? ` (${r.isp})` : ''}`;
   return r.label;
 }
 
@@ -910,9 +930,7 @@ async function runDns(name, type, ecs) {
   try {
     const qs = new URLSearchParams({ name, type });
     if (ecs) qs.set('ecs', ecs);
-    const res = await fetch(`/api/dns?${qs}`);
-    const data = await res.json();
-    if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+    const data = await readJson(await send(`/api/dns?${qs}`));
 
     const ok = data.results.filter((r) => !r.error);
     const counts = new Map();
@@ -936,7 +954,7 @@ async function runDns(name, type, ecs) {
     );
     copyBar(body, data);
   } catch (e) {
-    body.replaceChildren(note('bad', errText(e.message)));
+    body.replaceChildren(note('bad', errText(e)));
   } finally {
     btn.disabled = false;
   }
@@ -1119,14 +1137,12 @@ async function runSearch(tab, api, q, render, enrich) {
   hero.replaceChildren();
   body.replaceChildren(loading(t('searching')));
   try {
-    const res = await fetch(`${api}?${new URLSearchParams({ q })}`);
-    const data = await res.json();
-    if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+    const data = await readJson(await send(`${api}?${new URLSearchParams({ q })}`));
     await enrich(data);
     render(data, hero, body);
     copyBar(body, data);
   } catch (e) {
-    body.replaceChildren(note('bad', errText(e.message)));
+    body.replaceChildren(note('bad', errText(e)));
   } finally {
     btn.disabled = false;
   }
@@ -1148,7 +1164,7 @@ function renderAsn(d, hero, body) {
     body.replaceChildren(note('warn', t('asn.notFound')));
     return;
   }
-  hero.replaceChildren(stat(t('ip.asn'), `AS${d.asn}`, null, true), stat(t('ip.operator'), d.name), stat(t('ip.country'), d.country ? `${flag(d.country)} ${regionName(d.country)}` : null), stat(t('lk.rir'), d.registry?.toUpperCase(), fmtDate(d.allocated)));
+  hero.replaceChildren(stat(t('ip.asn'), `AS${d.asn}`, null, true), stat(t('ip.operator'), d.name), stat(t('ip.country'), regionName(d.country)), stat(t('lk.rir'), d.registry?.toUpperCase(), fmtDate(d.allocated)));
   const list = d.prefixes || [];
   const SHOWN = 300;
   fill(
@@ -1180,7 +1196,7 @@ function ipSections(d, { brief = false } = {}) {
     ...section(
       t('lk.secGeo'),
       kvTable([
-        [t('ip.country'), cc ? `${flag(cc)} ${regionName(cc)}` : null],
+        [t('ip.country'), regionName(cc)],
         geo && [t('lk.state'), geo.region],
         geo && [t('ip.city'), geo.city],
         geo && [t('lk.isp'), geo.isp],
@@ -1411,7 +1427,7 @@ async function queryPorts(qs) {
     );
     copyBar(body, data);
   } catch (e) {
-    body.replaceChildren(note('bad', errText(e.message)));
+    body.replaceChildren(note('bad', errText(e)));
   } finally {
     btn.disabled = false;
   }
@@ -1499,15 +1515,15 @@ function securitySection(d, last, header) {
 
 // サーバー経由で取れなかったときは、ブラウザから crt.sh に直接聞き直す
 async function loadCerts(q) {
-  const res = await fetch(`/api/certs?${new URLSearchParams({ q })}`);
-  const data = await res.json();
-  if (res.ok) return data;
-  if (I18N.en[`err.${data.error}`]) throw new Error(data.error); // 入力の誤りは聞き直しても同じ
+  const res = await send(`/api/certs?${new URLSearchParams({ q })}`);
+  const data = await res.json().catch(() => null);
+  if (res.ok && data) return data;
+  if (I18N.en[`err.${data?.error}`]) throw new Error(data.error); // 入力の誤りは聞き直しても同じ
   try {
     const raw = await fetch(certsUrl(q), { signal: AbortSignal.timeout(20000), referrerPolicy: 'no-referrer' }).then((r) => (r.ok ? r.json() : Promise.reject(new Error(`HTTP ${r.status}`))));
     return { query: q, ...normalizeCerts(raw) };
   } catch {
-    throw new Error(t('certs.failed'));
+    throw new Error('certs.failed');
   }
 }
 
@@ -1541,7 +1557,7 @@ async function appendSubdomains(q, body) {
   try {
     data = await apiJson('/api/subdomains', { q });
   } catch (e) {
-    if (e.message === 'rate_limited') return fill(box, el('h2', {}, t('certs.secSubs', 0)), note('bad', errText(e.message)));
+    if (e.message === 'rate_limited') return fill(box, el('h2', {}, t('certs.secSubs', 0)), note('bad', errText(e)));
     try {
       // サーバー経由で取れなかったときは、ブラウザから crt.sh に直接聞き直す
       const raw = await fetch(subdomainsUrl(q), { signal: AbortSignal.timeout(20000), referrerPolicy: 'no-referrer' }).then((r) => (r.ok ? r.json() : Promise.reject(new Error(`HTTP ${r.status}`))));
@@ -1574,18 +1590,13 @@ async function runSimple(tab, q, load, render) {
     render(data, hero, body);
     copyBar(body, data);
   } catch (e) {
-    body.replaceChildren(note('bad', errText(e.message)));
+    body.replaceChildren(note('bad', errText(e)));
   } finally {
     btn.disabled = false;
   }
 }
 
-async function apiJson(path, params) {
-  const res = await fetch(`${path}?${new URLSearchParams(params)}`);
-  const data = await res.json();
-  if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
-  return data;
-}
+const apiJson = async (path, params) => readJson(await send(`${path}?${new URLSearchParams(params)}`));
 
 // ---------- ツール ----------
 
@@ -1656,7 +1667,7 @@ let ouiPromise;
 async function macLookup(input) {
   const hex = input.replace(/[^0-9a-f]/gi, '').toUpperCase();
   if (hex.length < 6 || /[^0-9a-f:.\-\s]/i.test(input)) throw new Error('bad_mac');
-  ouiPromise ??= fetch('/oui.json').then((r) => (r.ok ? r.json() : Promise.reject(new Error(`HTTP ${r.status}`))));
+  ouiPromise ??= send('/oui.json').then(readJson);
   ouiPromise.catch(() => (ouiPromise = undefined));
   const table = await ouiPromise;
   // 先頭1バイトの下から2ビット目が1なら、メーカー割り当てではなく端末が自分で作ったアドレス
@@ -1791,7 +1802,7 @@ function initTools() {
         const out = await run($(`#${id}-q`).value.trim());
         fill(body, Array.isArray(out[0]) || out[0] === false ? kvTable(out) : out);
       } catch (err) {
-        body.replaceChildren(note('bad', errText(err.message)));
+        body.replaceChildren(note('bad', errText(err)));
       }
     });
   };

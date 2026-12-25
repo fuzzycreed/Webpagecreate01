@@ -41,7 +41,9 @@ npm run deploy   # 初回は wrangler login が必要
 イギリス英語は、アメリカ英語との違いだけを `I18N['en-GB']` に書いてある。
 文言は `public/i18n.js` の `I18N` にまとめてあり、同じキーで言語を足せば選択肢を増やせる
 （`public/index.html` の `#lang-select` にも `<option>` を足す）。
-サーバーはエラーを `bad_name` のようなコードで返し、画面側が表示言語の文言にする。
+サーバーはエラーを `bad_name` のようなコードで返し、画面側（`public/app.js` の `errText`）が表示言語の文言にする。
+ブラウザなどが出す英語のエラー文は画面には出さず、開発者ツールのコンソールに残す。
+国名は「JP Japan」のように国コードを添えて出す（国旗の絵文字は Windows で表示されないので使わない）。
 入力欄が空のまま送られたときの吹き出しは、ブラウザ標準のもの（ページの言語ではなくブラウザ自身の表示言語で出る）を止め（`novalidate`）、
 `public/app.js` の `showBubble` がサイトの言語（`form.required`）で出す。
 
