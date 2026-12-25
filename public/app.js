@@ -448,7 +448,7 @@ async function initBrowser() {
         [t('br.locale'), intl.locale],
         [t('br.calendar'), intl.calendar],
         [t('br.numbering'), intl.numberingSystem],
-        [t('br.now'), new Date().toLocaleString()],
+        [t('br.now'), localTime(intl.timeZone)], // 書式はブラウザではなくサイトの言語に合わせる
       ]),
     ),
   );
